@@ -1,0 +1,107 @@
+spring:
+  application:
+    # 應用程式名稱（顯示於日誌與監控指標）
+    name: amqp-module
+
+  # === 底層 AMQP 1.0 Broker 切換開關 ===
+  profiles:
+    # 修改此處參數（rabbitmq 或 artemis），或透過環境變數 AMQP_BROKER 即可切換底層 MQ，無須修改 Java 程式碼
+    active: ${AMQP_BROKER:rabbitmq}
+    group:
+      # 離線測試（@ActiveProfiles("test")）預設載入 rabbitmq 路由定義，再由 application-test.yml 關閉監聽器自動啟動
+      test:
+        - rabbitmq
+
+  # === H2 嵌入式資料庫設定（開發／測試用） ===
+  datasource:
+    # 記憶體模式連線字串：DB_CLOSE_DELAY=-1 確保最後一條連線關閉後仍保留資料表
+    url: jdbc:h2:mem:testdb;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+
+  # === H2 Web 管理介面（需搭配 pom.xml 的 spring-boot-h2console） ===
+  h2:
+    console:
+      # 啟用瀏覽器管理介面（正式環境建議關閉）
+      enabled: true
+      # 存取路徑：http://localhost:8080/h2-console
+      path: /h2-console
+
+  # === JPA / Hibernate 設定 ===
+  jpa:
+    hibernate:
+      # 每次啟動時重新建立資料表結構（適用 H2 記憶體開發環境）
+      ddl-auto: create
+    # 關閉 Open Session in View，避免資料庫連線長時間佔用至表現層
+    open-in-view: false
+
+  # === Spring Boot 4.2 通用 AMQP 1.0 共通參數（各 Broker 連線資訊與位址定義於 application-<broker>.yml） ===
+  amqp:
+    client:
+      # AmqpClient 預設發送目標位址（由各 Broker Profile 的 app.amqp.destination 提供）
+      default-to-address: ${app.amqp.destination}
+      # 客戶端底層等待 Broker 回應的逾時時間
+      completion-timeout: 30s
+    listener:
+      # 應用啟動時自動啟動 @AmqpListener（測試環境於 application-test.yml 設為 false）
+      auto-startup: true
+      # 單一監聽容器的並行消費者數量
+      concurrency: 1
+      # AMQP 1.0 Receiver Link 初始預取額度（重視高優先級即時插隊時建議調低，如 5-20）
+      initial-credits: 50
+      # 單次接收輪詢等待逾時
+      receive-timeout: 1s
+      # 消費失敗被拒絕時不重回原佇列，防止毒藥訊息無限重投（搭配 Broker 原生 DLX 轉入 DLQ）
+      default-requeue-rejected: false
+      # 優雅停機時等待處理中（In-Flight）訊息完成的最長時間
+      graceful-shutdown-period: 30s
+
+# === 本專案自訂 AMQP 模組共通設定（統一聚合綁定 AmqpAppProperties） ===
+app:
+  amqp:
+    # 發送端等待 Broker 完成 AMQP 1.0 Settlement 確認的逾時上限
+    send-timeout: 10s
+    # 預設是否將訊息標記為持久化（確保 Broker 重啟不遺失）
+    durable: true
+    # 是否啟用 ProtonJ2 AMQPS（TLS）連線加密（連線埠 5671 時改為 true）
+    ssl-enabled: ${AMQP_SSL_ENABLED:false}
+    # 應用層 In-Memory 退避重試設定（方案 A：Spring Framework 7 RetryTemplate）
+    retry:
+      # 消費端重試（僅針對暫時性故障；永久性領域／驗證錯誤 0 重試直接 REJECT）
+      consumer-enabled: true
+      consumer-max-retries: 3
+      consumer-initial-delay: 500ms
+      consumer-multiplier: 2.0
+      consumer-max-delay: 5s
+      # 發送端重試（僅針對暫時性 Settlement 逾時或連線瞬斷；REJECTED 不重試）
+      producer-enabled: true
+      producer-max-retries: 2
+      producer-initial-delay: 300ms
+      producer-multiplier: 2.0
+      producer-max-delay: 2s
+    # Apache Qpid ProtonJ2 連線心跳逾時與自動斷線重連設定
+    reconnect:
+      enabled: true
+      idle-timeout: 60s
+      initial-delay: 1s
+      max-delay: 30s
+      # -1 表示無上限持續重連，避免 Broker 短暫維護後服務永久失聯
+      max-attempts: -1
+    # 領域事件（DomainEvent）優先級共通配置（與 Broker 無關；出站路由表定義於各 Broker Profile）
+    domain-events:
+      # 特定領域事件之 AMQP 1.0 優先級覆寫（0-9；未配置者預設 4，補償與失敗事件提升為 9）
+      priorities:
+        TransferCompensationStartedEvent: 9
+        AccountDebitFailedEvent: 9
+        AccountCreditFailedEvent: 9
+        AccountRefundedEvent: 9
+
+# === OpenAPI 3 / Swagger UI 設定（SpringDoc 3.x） ===
+springdoc:
+  api-docs:
+    # OpenAPI JSON 規格端點：http://localhost:8080/v3/api-docs
+    path: /v3/api-docs
+  swagger-ui:
+    # Swagger UI 入口：http://localhost:8080/swagger-ui.html
+    path: /swagger-ui.html

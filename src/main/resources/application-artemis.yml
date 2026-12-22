@@ -1,0 +1,34 @@
+# === Apache ActiveMQ Artemis AMQP 1.0 Broker 設定檔（Profile: artemis） ===
+# 透過 application.yml 的 spring.profiles.active: artemis（或環境變數 AMQP_BROKER=artemis）啟用
+
+spring:
+  amqp:
+    # ActiveMQ Artemis AMQP 1.0 連線主機與埠號（預設 5672，亦可對接多協議埠 61616）
+    host: ${AMQP_HOST:localhost}
+    port: ${AMQP_PORT:5672}
+    # Artemis 預設帳密（正式環境請由環境變數注入）
+    username: ${AMQP_USERNAME:artemis}
+    password: ${AMQP_PASSWORD:artemis}
+
+app:
+  amqp:
+    # Artemis 點對點佇列位址慣例：直接填寫 Queue 名稱（無 /queues/ 前綴）
+    destination: ${AMQP_DESTINATION:demo.message.queue}
+    # 入站 @AmqpListener 訂閱位址（採 FQQN <address>::<queue> 訂閱 Multicast Queue，搭配 x-event-name Filter 分流）
+    listeners:
+      account-saga: ${AMQP_LISTENER_ACCOUNT_SAGA:transfer.topic::account.saga.queue}
+      transfer-saga-reply: ${AMQP_LISTENER_TRANSFER_SAGA_REPLY:account.topic::transfer.saga.reply.queue}
+    # Artemis Multicast Address 出站路由表（事件名稱由 AMQP 標頭 x-event-name 供 Broker Filter 篩選）
+    domain-events:
+      routes:
+        AccountCreatedEvent: account.topic
+        AccountDebitedEvent: account.topic
+        AccountDebitFailedEvent: account.topic
+        AccountCreditedEvent: account.topic
+        AccountCreditFailedEvent: account.topic
+        AccountRefundedEvent: account.topic
+        TransferRequestedEvent: transfer.topic
+        TransferDebitedEvent: transfer.topic
+        TransferCompensationStartedEvent: transfer.topic
+        TransferCompletedEvent: transfer.topic
+        TransferFailedEvent: transfer.topic

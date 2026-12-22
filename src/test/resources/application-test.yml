@@ -1,0 +1,4 @@
+spring:
+  amqp:
+    listener:
+      auto-startup: false

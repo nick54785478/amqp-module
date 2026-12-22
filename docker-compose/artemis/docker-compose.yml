@@ -1,0 +1,52 @@
+# Compose 專案名稱：避免預設使用目錄名稱 "artemis" 與其他專案衝突
+name: amqp-module-artemis
+
+services:
+  artemis:
+    # Apache ActiveMQ Artemis 官方輕量 Alpine 映像檔（原生完整支援 AMQP 1.0 與 0–9 優先級）
+    image: apache/activemq-artemis:latest-alpine
+    # 容器名稱，與 amqp-rabbitmq4.x 維持一致命名風格，方便辨識與操作
+    container_name: amqp-artemis
+    # 固定容器主機名
+    hostname: amqp-artemis
+    ports:
+      # AMQP 1.0 專用埠；若同時運行 RabbitMQ 4.x（佔用 5672），可設 ARTEMIS_AMQP_PORT=5673 避免撞埠
+      - "${ARTEMIS_AMQP_PORT:-5672}:5672"
+      # Artemis 多協定埠（支援 Core / AMQP / MQTT / STOMP / OpenWire）
+      - "${ARTEMIS_CORE_PORT:-61616}:61616"
+      # Artemis Web Management Console 埠（預設 http://localhost:8161/console，帳密 artemis / artemis）
+      - "${ARTEMIS_CONSOLE_PORT:-8161}:8161"
+    environment:
+      # 管理員與 AMQP 1.0 預設認證帳密（對應 src/main/resources/application-artemis.yml）
+      ARTEMIS_USER: ${ARTEMIS_USER:-artemis}
+      ARTEMIS_PASSWORD: ${ARTEMIS_PASSWORD:-artemis}
+      # --relax-jolokia：允許從宿主機瀏覽器直接存取 Management Console
+      EXTRA_ARGS: ${ARTEMIS_EXTRA_ARGS:---relax-jolokia}
+    # 顯式指示 Artemis 啟動時載入由 etc-override 複製進 etc/ 的外部屬性定義檔
+    command: ["run", "--properties", "/var/lib/artemis-instance/etc/broker.properties"]
+    # 健康檢查：確認 AMQP 1.0 埠 5672 已完成監聽並可接受連線
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "5672"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    # 掛載外部拓撲定義檔至 etc-override（容器初始化時自動覆蓋至 etc/broker.properties）
+    configs:
+      - source: artemis_broker_properties
+        target: /var/lib/artemis-instance/etc-override/broker.properties
+
+configs:
+  # 外部拓撲屬性定義檔（預設載入 ./broker.properties，與 RabbitMQ 的 RABBITMQ_DEFINITIONS_FILE 切換機制對稱）：
+  # - ./broker.properties         ：預建完整轉帳 SAGA 拓撲（3 Addresses / 3 Queues / x-event-name SQL Filters / DLQ 上限 5）
+  # - ./broker.minimal.properties ：純淨空白啟動，不預建任何業務 Address/Queue（供手動練習建置）
+  # 切換空白模式範例（PowerShell）：
+  #   $env:ARTEMIS_PROPERTIES_FILE = "./broker.minimal.properties"
+  #   docker compose -f docker-compose/artemis/docker-compose.yml down -v
+  #   docker compose -f docker-compose/artemis/docker-compose.yml up -d
+  artemis_broker_properties:
+    file: ${ARTEMIS_PROPERTIES_FILE:-./broker.properties}
+
+# === 空白模式手動建置 SAGA 拓撲指令參考（PowerShell） ===
+# docker exec amqp-artemis /var/lib/artemis-instance/bin/artemis queue create --user artemis --password artemis --name demo.message.queue --address demo.message.queue --anycast --durable --preserve-on-no-consumers
+# docker exec amqp-artemis /var/lib/artemis-instance/bin/artemis queue create --user artemis --password artemis --name account.saga.queue --address transfer.topic --multicast --durable --preserve-on-no-consumers --filter "x-event-name IN ('TransferRequestedEvent','TransferDebitedEvent','TransferCompensationStartedEvent')"
+# docker exec amqp-artemis /var/lib/artemis-instance/bin/artemis queue create --user artemis --password artemis --name transfer.saga.reply.queue --address account.topic --multicast --durable --preserve-on-no-consumers --filter "x-event-name IN ('AccountDebitedEvent','AccountDebitFailedEvent','AccountCreditedEvent','AccountCreditFailedEvent','AccountRefundedEvent')"

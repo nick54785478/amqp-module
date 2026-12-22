@@ -1,0 +1,108 @@
+{
+  "users": [
+    {
+      "name": "guest",
+      "password_hash": "obLD1MWQghB4VYycO80mo/BS12CAgKx2HaNpNWrVbVcF82D3",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": "administrator"
+    }
+  ],
+  "vhosts": [
+    {
+      "name": "/"
+    }
+  ],
+  "permissions": [
+    {
+      "user": "guest",
+      "vhost": "/",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    }
+  ],
+  "exchanges": [
+    { "name": "transfer.topic", "vhost": "/", "type": "topic", "durable": true, "auto_delete": false, "internal": false, "arguments": {} },
+    { "name": "account.topic", "vhost": "/", "type": "topic", "durable": true, "auto_delete": false, "internal": false, "arguments": {} },
+    { "name": "saga.dlx", "vhost": "/", "type": "direct", "durable": true, "auto_delete": false, "internal": false, "arguments": {} },
+    { "name": "demo.dlx", "vhost": "/", "type": "direct", "durable": true, "auto_delete": false, "internal": false, "arguments": {} }
+  ],
+  "queues": [
+    {
+      "name": "demo.message.queue",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-dead-letter-exchange": "demo.dlx",
+        "x-dead-letter-routing-key": "demo.message.dlq",
+        "x-delivery-limit": 5
+      }
+    },
+    {
+      "name": "demo.message.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "account.saga.queue",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-dead-letter-exchange": "saga.dlx",
+        "x-dead-letter-routing-key": "account.saga.dlq",
+        "x-delivery-limit": 5
+      }
+    },
+    {
+      "name": "account.saga.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "transfer.saga.reply.queue",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-dead-letter-exchange": "saga.dlx",
+        "x-dead-letter-routing-key": "transfer.saga.reply.dlq",
+        "x-delivery-limit": 5
+      }
+    },
+    {
+      "name": "transfer.saga.reply.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    }
+  ],
+  "bindings": [
+    { "source": "transfer.topic", "vhost": "/", "destination": "account.saga.queue", "destination_type": "queue", "routing_key": "transfer.requested", "arguments": {} },
+    { "source": "transfer.topic", "vhost": "/", "destination": "account.saga.queue", "destination_type": "queue", "routing_key": "transfer.debited", "arguments": {} },
+    { "source": "transfer.topic", "vhost": "/", "destination": "account.saga.queue", "destination_type": "queue", "routing_key": "transfer.compensation.started", "arguments": {} },
+    { "source": "account.topic", "vhost": "/", "destination": "transfer.saga.reply.queue", "destination_type": "queue", "routing_key": "account.debited", "arguments": {} },
+    { "source": "account.topic", "vhost": "/", "destination": "transfer.saga.reply.queue", "destination_type": "queue", "routing_key": "account.debit.failed", "arguments": {} },
+    { "source": "account.topic", "vhost": "/", "destination": "transfer.saga.reply.queue", "destination_type": "queue", "routing_key": "account.credited", "arguments": {} },
+    { "source": "account.topic", "vhost": "/", "destination": "transfer.saga.reply.queue", "destination_type": "queue", "routing_key": "account.credit.failed", "arguments": {} },
+    { "source": "account.topic", "vhost": "/", "destination": "transfer.saga.reply.queue", "destination_type": "queue", "routing_key": "account.refunded", "arguments": {} },
+    { "source": "demo.dlx", "vhost": "/", "destination": "demo.message.dlq", "destination_type": "queue", "routing_key": "demo.message.dlq", "arguments": {} },
+    { "source": "saga.dlx", "vhost": "/", "destination": "account.saga.dlq", "destination_type": "queue", "routing_key": "account.saga.dlq", "arguments": {} },
+    { "source": "saga.dlx", "vhost": "/", "destination": "transfer.saga.reply.dlq", "destination_type": "queue", "routing_key": "transfer.saga.reply.dlq", "arguments": {} }
+  ]
+}

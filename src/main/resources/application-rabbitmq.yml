@@ -1,0 +1,34 @@
+# === RabbitMQ 4.x 原生 AMQP 1.0 Broker 設定檔（Profile: rabbitmq） ===
+# 透過 application.yml 的 spring.profiles.active: rabbitmq（或環境變數 AMQP_BROKER=rabbitmq）啟用
+
+spring:
+  amqp:
+    # RabbitMQ 4.x AMQP 1.0 連線主機與埠號（明文 5672；啟用 TLS 時改為 5671 並設 app.amqp.ssl-enabled=true）
+    host: ${AMQP_HOST:localhost}
+    port: ${AMQP_PORT:5672}
+    # 注意：Spring Boot 4.2 通用 AMQP 1.0 不預設 guest/guest，須明確提供認證資訊
+    username: ${AMQP_USERNAME:guest}
+    password: ${AMQP_PASSWORD:guest}
+
+app:
+  amqp:
+    # RabbitMQ 4.x 點對點佇列位址慣例：/queues/<queue-name>
+    destination: ${AMQP_DESTINATION:/queues/demo.message.queue}
+    # 入站 @AmqpListener 訂閱位址
+    listeners:
+      account-saga: ${AMQP_LISTENER_ACCOUNT_SAGA:/queues/account.saga.queue}
+      transfer-saga-reply: ${AMQP_LISTENER_TRANSFER_SAGA_REPLY:/queues/transfer.saga.reply.queue}
+    # RabbitMQ 4.x Topic Exchange 出站路由表（格式：/exchanges/<exchange>/<routing-key>）
+    domain-events:
+      routes:
+        AccountCreatedEvent: /exchanges/account.topic/account.created
+        AccountDebitedEvent: /exchanges/account.topic/account.debited
+        AccountDebitFailedEvent: /exchanges/account.topic/account.debit.failed
+        AccountCreditedEvent: /exchanges/account.topic/account.credited
+        AccountCreditFailedEvent: /exchanges/account.topic/account.credit.failed
+        AccountRefundedEvent: /exchanges/account.topic/account.refunded
+        TransferRequestedEvent: /exchanges/transfer.topic/transfer.requested
+        TransferDebitedEvent: /exchanges/transfer.topic/transfer.debited
+        TransferCompensationStartedEvent: /exchanges/transfer.topic/transfer.compensation.started
+        TransferCompletedEvent: /exchanges/transfer.topic/transfer.completed
+        TransferFailedEvent: /exchanges/transfer.topic/transfer.failed
