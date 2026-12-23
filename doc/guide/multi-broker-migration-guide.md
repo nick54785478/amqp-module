@@ -65,19 +65,18 @@ Spring Boot `4.2.0` 的 `AmqpProperties`（`spring.amqp.*`）尚未內建 `sprin
 
 ## 4. 遷移實戰 A：替換為 Apache ActiveMQ Artemis
 
-### 4.1 啟動本機 Artemis（已內建 `docker-compose/artemis/docker-compose.yml`）
+### 4.1 啟動本機 Artemis（已內建 `docker-compose/artemis/` 雙檔模式）
 
-直接啟動本專案附帶的 [docker-compose/artemis/docker-compose.yml](../../docker-compose/artemis/docker-compose.yml)（預設載入 [broker.properties](../../docker-compose/artemis/broker.properties)，自動建立 `demo.message.queue`、`transfer.topic::account.saga.queue`、`account.topic::transfer.saga.reply.queue` 含 `x-event-name` SQL Filter 與 DLQ `maxDeliveryAttempts=5`；Console 位於 `http://localhost:8161/console`）：
+本專案提供 [docker-compose.yml](../../docker-compose/artemis/docker-compose.yml)（純淨空白）與 [docker-compose.saga.yml](../../docker-compose/artemis/docker-compose.saga.yml)（掛載 [broker.properties](../../docker-compose/artemis/broker.properties)，自動建立 `demo.message.queue`、`transfer.topic::account.saga.queue`、`account.topic::transfer.saga.reply.queue` 含 `"x-event-name"` SQL Filter 與 DLQ `maxDeliveryAttempts=5`；Console 位於 `http://localhost:8161/console`）：
 
 ```powershell
-# 方式 A（預設一鍵啟動，自動載入完整 SAGA 拓撲）：
+# 方式 1（純淨空白啟動，再手動透過 artemis CLI 建置拓撲）：
 # 若 RabbitMQ 正在佔用 5672，請先停止 RabbitMQ 或設定 $env:ARTEMIS_AMQP_PORT="5673"
 docker compose -f docker-compose/artemis/docker-compose.yml up -d
 
-# 方式 B（純淨空白啟動，改載入 broker.minimal.properties 再手動建置）：
-$env:ARTEMIS_PROPERTIES_FILE = "./broker.minimal.properties"
-docker compose -f docker-compose/artemis/docker-compose.yml down -v
-docker compose -f docker-compose/artemis/docker-compose.yml up -d
+# 方式 2（疊加覆寫檔，一鍵自動載入完整 SAGA 拓撲）：
+docker compose -f docker-compose/artemis/docker-compose.yml -f docker-compose/artemis/docker-compose.saga.yml down -v
+docker compose -f docker-compose/artemis/docker-compose.yml -f docker-compose/artemis/docker-compose.saga.yml up -d
 ```
 
 ### 4.2 新增 `application-artemis.yml`
@@ -115,21 +114,21 @@ app:
 
 ### 4.3 Artemis 端拓撲設定重點（`broker.xml`）
 
-在 Artemis 中透過 **Application Property Filter（篩選 `x-event-name`）** 取代 RabbitMQ 的 Routing Key 綁定（天然與本專案 `AmqpMessageHeaders.EVENT_NAME` 完美契合！）：
+在 Artemis 中透過 **Application Property Filter（篩選 `"x-event-name"`）** 取代 RabbitMQ 的 Routing Key 綁定（天然與本專案 `AmqpMessageHeaders.EVENT_NAME` 完美契合；注意因 `x-event-name` 含連字號 `-`，依 Artemis SQL-92 Selector 語法必須以雙引號包覆，XML 內寫作 `&quot;x-event-name&quot;`）：
 
 ```xml
 <addresses>
   <address name="transfer.topic">
     <multicast>
       <queue name="account.saga.queue">
-        <filter string="x-event-name IN ('TransferRequestedEvent','TransferDebitedEvent','TransferCompensationStartedEvent')"/>
+        <filter string="&quot;x-event-name&quot; IN ('TransferRequestedEvent','TransferDebitedEvent','TransferCompensationStartedEvent')"/>
       </queue>
     </multicast>
   </address>
   <address name="account.topic">
     <multicast>
       <queue name="transfer.saga.reply.queue">
-        <filter string="x-event-name IN ('AccountDebitedEvent','AccountDebitFailedEvent','AccountCreditedEvent','AccountCreditFailedEvent','AccountRefundedEvent')"/>
+        <filter string="&quot;x-event-name&quot; IN ('AccountDebitedEvent','AccountDebitFailedEvent','AccountCreditedEvent','AccountCreditFailedEvent','AccountRefundedEvent')"/>
       </queue>
     </multicast>
   </address>

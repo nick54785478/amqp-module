@@ -158,9 +158,9 @@ amqp-module/
 ├── mvnw / mvnw.cmd
 ├── docker-compose/
 │   └── rabbitmq/
-│       ├── docker-compose.yml               # RabbitMQ 4.x（amqp-rabbitmq4.x）
-│       ├── definitions.json                 # 完整拓撲（2 Topic Exchanges / 3 Quorum Queues / 8 Bindings）
-│       └── definitions.minimal.json         # 空白拓撲（僅含 guest 帳號，供手動練習建置）
+│       ├── docker-compose.yml               # 純淨空白 RabbitMQ 4.x（amqp-rabbitmq4.x）
+│       ├── docker-compose.saga.yml          # SAGA 拓撲覆寫檔（自動匯入 definitions.json）
+│       └── definitions.json                 # 完整拓撲（4 Exchanges / 6 Quorum Queues / 11 Bindings）
 ├── doc/
 │   ├── architecture/                        # 架構決策文件（編排 vs. 編舞、入站事件分派）
 │   ├── design/                              # 詳細設計文件（本文件、方案 B 藍圖、事件架構、SAGA 範例與流程）
@@ -255,7 +255,7 @@ app:
 
 | Broker | `AMQP_DESTINATION` / 路由範例 | 備註 |
 | :--- | :--- | :--- |
-| **RabbitMQ 4.x** | `/queues/demo.message.queue` 或 `/exchanges/<ex>/<rk>` | RabbitMQ 4.0+ 核心原生支援 AMQP 1.0（埠 5672），需預先建立 Exchange / Queue（本專案透過 `docker-compose/rabbitmq/docker-compose.yml` 載入外部 `definitions.json`，亦可改載 `definitions.minimal.json` 搭配手動建立） |
+| **RabbitMQ 4.x** | `/queues/demo.message.queue` 或 `/exchanges/<ex>/<rk>` | RabbitMQ 4.0+ 核心原生支援 AMQP 1.0（埠 5672），需預先建立 Exchange / Queue（`docker-compose/rabbitmq/docker-compose.yml` 為純淨空白供手動建置；疊加 `docker-compose.saga.yml` 可自動載入 `definitions.json`） |
 | **ActiveMQ Artemis** | `demo.message.queue` | 預設 AMQP 埠 5672，支援自動建立位址/Queue |
 | **Azure Service Bus** | `<queue-name>` | 透過 AMQP over TLS (`5671`) 與 SAS key 認證 |
 
@@ -314,11 +314,11 @@ spring:
    - 驗證 `MessagePublisherAdapter`、`TransferSagaUseCase`、`InboundEventDispatcher` 與完整 `Transfer + Account` SAGA 整合流程（含 `EventLog` 落表）。
 2. **本機 RabbitMQ 4.x AMQP 1.0 端到端測試（需 Docker）**：
    ```powershell
-   # 預設自動載入 definitions.json（含完整 SAGA 拓撲）
-   docker compose -f docker-compose/rabbitmq/docker-compose.yml up -d
+   # 疊加覆寫檔自動載入 definitions.json（含完整 SAGA 拓撲）
+   docker compose -f docker-compose/rabbitmq/docker-compose.yml -f docker-compose/rabbitmq/docker-compose.saga.yml up -d
    .\mvnw.cmd spring-boot:run
    ```
-   - 若要練習手動建立拓撲，可先設定 `$env:RABBITMQ_DEFINITIONS_FILE="./definitions.minimal.json"` 後再啟動（詳見 [rabbitmq-saga-topology-setup.md](../testing/rabbitmq-saga-topology-setup.md)）。
+   - 若要練習手動建立拓撲，直接啟動 `docker compose -f docker-compose/rabbitmq/docker-compose.yml up -d` 即可取得純淨空白容器（詳見 [rabbitmq-saga-topology-setup.md](../testing/rabbitmq-saga-topology-setup.md)）。
    - 啟動後可存取：
      - **Swagger UI**：`http://localhost:8080/swagger-ui.html`
      - **H2 Console**：`http://localhost:8080/h2-console`（JDBC URL：`jdbc:h2:mem:amqp_db`）

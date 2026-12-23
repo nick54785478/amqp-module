@@ -6,9 +6,11 @@ import com.example.amqp.domain.transfer.exception.InvalidTransferException;
 import org.aopalliance.intercept.MethodInterceptor;
 import org.aopalliance.intercept.MethodInvocation;
 import org.apache.qpid.protonj2.client.ConnectionOptions;
+import org.apache.qpid.protonj2.client.Delivery;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
+import org.springframework.amqp.core.AmqpAcknowledgment;
 import org.springframework.boot.amqp.autoconfigure.ConnectionOptionsCustomizer;
 import org.springframework.core.retry.RetryTemplate;
 
@@ -18,6 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -75,7 +78,10 @@ class AmqpResilienceConfigurationTest {
     @Test
     void consumerRetrySucceedsWhenTransientFailureRecoversWithinLimit() throws Throwable {
         AtomicInteger attempts = new AtomicInteger();
+        Delivery delivery = mock(Delivery.class);
+        AmqpAcknowledgment acknowledgment = mock(AmqpAcknowledgment.class);
         MethodInvocation invocation = mock(MethodInvocation.class);
+        when(invocation.getArguments()).thenReturn(new Object[]{delivery, acknowledgment});
         when(invocation.proceed()).thenAnswer(inv -> {
             if (attempts.incrementAndGet() < 3) {
                 throw new IllegalStateException("Transient DB pool timeout");
@@ -87,20 +93,25 @@ class AmqpResilienceConfigurationTest {
 
         assertThat(result).isEqualTo("OK");
         assertThat(attempts.get()).isEqualTo(3);
+        verify(acknowledgment).acknowledge(AmqpAcknowledgment.Status.ACCEPT);
     }
 
     /**
      * Feature: AMQP 1.0 消費端應用層 In-Memory Retry（方案 A）
-     *   Scenario: 暫時性故障超過最大重試次數後轉拋 AmqpRejectAndDontRequeueException
+     *   Scenario: 暫時性故障超過最大重試次數後轉拋 AmqpRejectAndDontRequeueException 並明確送出 AMQP REJECT
      *     Given consumerMaxRetries 設為 2（總計最多嘗試 3 次）
      *     When 監聽器每次皆拋出暫時性 RuntimeException
      *     Then 應恰好執行 3 次（1 次首次 + 2 次重試）
-     *     And 最終應拋出 AmqpRejectAndDontRequeueException 以觸發 AMQP 1.0 REJECTED（不重投）
+     *     And 應明確呼叫 AmqpAcknowledgment.acknowledge(REJECT) 以觸發原生 DLQ
+     *     And 最終應拋出 AmqpRejectAndDontRequeueException
      */
     @Test
     void consumerRetryExhaustionThrowsRejectAndDontRequeueException() throws Throwable {
         AtomicInteger attempts = new AtomicInteger();
+        Delivery delivery = mock(Delivery.class);
+        AmqpAcknowledgment acknowledgment = mock(AmqpAcknowledgment.class);
         MethodInvocation invocation = mock(MethodInvocation.class);
+        when(invocation.getArguments()).thenReturn(new Object[]{delivery, acknowledgment});
         when(invocation.proceed()).thenAnswer(inv -> {
             attempts.incrementAndGet();
             throw new IllegalStateException("Persistent temporary outage");
@@ -110,6 +121,7 @@ class AmqpResilienceConfigurationTest {
                 .isInstanceOf(AmqpRejectAndDontRequeueException.class)
                 .hasCauseInstanceOf(IllegalStateException.class);
         assertThat(attempts.get()).isEqualTo(3);
+        verify(acknowledgment).acknowledge(AmqpAcknowledgment.Status.REJECT);
     }
 
     /**
@@ -170,7 +182,10 @@ class AmqpResilienceConfigurationTest {
 
     private void assertFailFastOnce(RuntimeException nonRetryable) throws Throwable {
         AtomicInteger attempts = new AtomicInteger();
+        Delivery delivery = mock(Delivery.class);
+        AmqpAcknowledgment acknowledgment = mock(AmqpAcknowledgment.class);
         MethodInvocation invocation = mock(MethodInvocation.class);
+        when(invocation.getArguments()).thenReturn(new Object[]{delivery, acknowledgment});
         when(invocation.proceed()).thenAnswer(inv -> {
             attempts.incrementAndGet();
             throw nonRetryable;
@@ -180,5 +195,6 @@ class AmqpResilienceConfigurationTest {
                 .isInstanceOf(AmqpRejectAndDontRequeueException.class)
                 .hasCause(nonRetryable);
         assertThat(attempts.get()).isEqualTo(1);
+        verify(acknowledgment).acknowledge(AmqpAcknowledgment.Status.REJECT);
     }
 }

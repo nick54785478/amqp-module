@@ -7,29 +7,27 @@
 
 ---
 
-## 1. 啟動容器（二選一：純淨空白手動建置 vs. 自動載入定義檔）
+## 1. 啟動容器（二選一：純淨空白手動建置 vs. 覆寫檔自動帶入完整拓撲）
 
-拓撲定義已抽離為獨立外部檔案，您可透過環境變數 `RABBITMQ_DEFINITIONS_FILE` 自由切換啟動模式：
+本專案採用雙檔分離設計，完全不會有環境變數殘留誤載入的問題：
 
 > [!IMPORTANT]
-> **更新既有佇列參數提醒**：RabbitMQ 不允許直接修改已存在 Queue 的 `x-dead-letter-exchange` 或 `x-delivery-limit` 參數（會回報 `PRECONDITION_FAILED`）。若您先前已建立過無 DLX 的舊佇列，請先執行 `docker compose -f docker-compose/rabbitmq/docker-compose.yml down -v` 清除舊狀態後再重新啟動。
+> **更新既有佇列參數提醒**：RabbitMQ 不允許直接修改已存在 Queue 的 `x-dead-letter-exchange` 或 `x-delivery-limit` 參數（會回報 `PRECONDITION_FAILED`）。若您先前已建立過無 DLX 的舊佇列，請先執行 `down -v` 清除舊狀態後再重新啟動。
 
-### 方式 A：純淨空白啟動（推薦給偏好手動建置的流程）
-僅初始化 `guest`/`guest` 帳號與 `/` 權限，**不預建任何 Exchange / Queue / Binding**，接著執行 [第 2 節](#2-手動執行-docker-指令建立完整拓撲)：
+### 方式 1：純淨空白啟動，再手動建置拓撲（PowerShell / CMD / bash 通用）
+直接啟動 [docker-compose.yml](../../docker-compose/rabbitmq/docker-compose.yml)，僅保留預設 `guest`/`guest` 帳號與 `/` 權限，**不預建任何業務 Exchange / Queue / Binding**，接著執行 [第 2 節](#2-手動執行-docker-指令建立完整拓撲)：
 
 ```powershell
-$env:RABBITMQ_DEFINITIONS_FILE = "./definitions.minimal.json"
 docker compose -f docker-compose/rabbitmq/docker-compose.yml down -v
 docker compose -f docker-compose/rabbitmq/docker-compose.yml up -d
 ```
 
-### 方式 B：自動載入完整定義檔（一鍵啟動）
-預設載入 [definitions.json](../../docker-compose/rabbitmq/definitions.json)，自動建好全部 Exchanges / Queues（含 DLX 與 `x-delivery-limit: 5`）/ Bindings（完成後可直接跳至 [第 3 節](#3-測試前驗證清單pre-test-verification)）：
+### 方式 2：`docker compose up -d` 搭配覆寫檔自動帶入完整拓撲（一鍵建置）
+疊加 [docker-compose.saga.yml](../../docker-compose/rabbitmq/docker-compose.saga.yml)，自動匯入 [definitions.json](../../docker-compose/rabbitmq/definitions.json) 建好全部 Exchanges / Queues（含 DLX 與 `x-delivery-limit: 5`）/ Bindings，完成後可直接跳至 [第 3 節](#3-測試前驗證清單pre-test-verification)：
 
 ```powershell
-Remove-Item Env:RABBITMQ_DEFINITIONS_FILE -ErrorAction SilentlyContinue
-docker compose -f docker-compose/rabbitmq/docker-compose.yml down -v
-docker compose -f docker-compose/rabbitmq/docker-compose.yml up -d
+docker compose -f docker-compose/rabbitmq/docker-compose.yml -f docker-compose/rabbitmq/docker-compose.saga.yml down -v
+docker compose -f docker-compose/rabbitmq/docker-compose.yml -f docker-compose/rabbitmq/docker-compose.saga.yml up -d
 ```
 
 確認容器健康且內建 `rabbitmqadmin` v2 就緒：

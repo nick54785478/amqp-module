@@ -1,0 +1,15 @@
+# Compose 覆寫檔：啟動時自動匯入 ./definitions.json（預建 4 Exchanges / 6 Quorum Queues / 11 Bindings 與 DLX/DLQ）
+# 用法：docker compose -f docker-compose/rabbitmq/docker-compose.yml -f docker-compose/rabbitmq/docker-compose.saga.yml up -d
+services:
+  rabbitmq:
+    configs:
+      - source: rabbitmq_definitions
+        target: /etc/rabbitmq/definitions.json
+
+configs:
+  rabbitmq_conf:
+    content: |
+      loopback_users.guest = false
+      load_definitions = /etc/rabbitmq/definitions.json
+  rabbitmq_definitions:
+    file: ./definitions.json

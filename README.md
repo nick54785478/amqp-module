@@ -4,7 +4,7 @@
 
 為讓開發者能透過真實業務場景觀察 AMQP 1.0 的路由、優先級、確認機制、重試與死信行為，本專案內建了一組精簡且完整的 **「轉帳 SAGA 範例（`Transfer` + `Account`）」** 供參考與實測：
 
-- **模組核心能力（基底保留）**：雙軌事件出站（`BaseEvent` / `DomainEvent`）、`AFTER_COMMIT` 防幽靈事件、非同步事件歷程記錄（`@Async` 單執行緒 FIFO）、Scoped 入站策略分派（`InboundEventDispatcher`）、消費／發送端退避重試（Spring 7 `RetryTemplate`）、原生 DLX/DLQ 與 ProtonJ2 自動重連。
+- **模組核心能力（基底保留）**：雙軌事件出站（`BaseEvent` / `DomainEvent`）、`AFTER_COMMIT` 防幽靈事件、非同步事件歷程記錄（`@Async` 單執行緒 FIFO）、Scoped 入站策略分派（`InboundEventDispatcher`）、消費端手動結算（`auto-accept: false` 明確 `ACCEPT`/`REJECT`）、消費／發送端退避重試（Spring 7 `RetryTemplate`）、原生 DLX/DLQ（附 `POST /api/dlq-tests` 一鍵實測端點）與 ProtonJ2 自動重連。
 - **轉帳 SAGA 參考範例（示範用，可獨立抽離）**：涵蓋 **正向轉帳成功（扣款 → 入帳 → 完成）**、**轉入帳戶凍結觸發高優先級（Priority `9`）補償退款**、**轉出餘額不足快速失敗** 三條完整事件鏈路，搭配 Swagger UI、H2 `event_logs` 與本機 Broker 即時驗證。
 
 ---
@@ -15,8 +15,8 @@
 
 | Broker | 適配狀態 | 切換 Profile / 設定檔 | 本機建置 / 遷移指南 | 位址與路由特色 |
 | :--- | :---: | :--- | :--- | :--- |
-| **RabbitMQ 4.x** | **開箱即用（預設）** | `rabbitmq`<br>([application-rabbitmq.yml](src/main/resources/application-rabbitmq.yml)) | [docker-compose/rabbitmq/README.md](docker-compose/rabbitmq/README.md) | `/queues/<q>`、`/exchanges/<ex>/<rk>`；Quorum Queue + 原生 DLX/DLQ |
-| **Apache ActiveMQ Artemis** | **開箱即用** | `artemis`<br>([application-artemis.yml](src/main/resources/application-artemis.yml)) | [docker-compose/artemis/README.md](docker-compose/artemis/README.md) | 無前綴 Queue、FQQN（`<addr>::<q>`）+ `x-event-name` SQL Filter；完整 0–9 Priority |
+| **RabbitMQ 4.x** | **開箱即用** | `rabbitmq`<br>([application-rabbitmq.yml](src/main/resources/application-rabbitmq.yml)) | [docker-compose/rabbitmq/README.md](docker-compose/rabbitmq/README.md) | `/queues/<q>`、`/exchanges/<ex>/<rk>`；Quorum Queue + 原生 DLX/DLQ |
+| **Apache ActiveMQ Artemis** | **開箱即用** | `artemis`<br>([application-artemis.yml](src/main/resources/application-artemis.yml)) | [docker-compose/artemis/README.md](docker-compose/artemis/README.md) | 無前綴 Queue、FQQN（`<addr>::<q>`）+ `"x-event-name"` SQL Filter；原生 `DLQ` 與完整 0–9 Priority |
 | **Azure Service Bus** | **免改程式碼可適配** | 自訂 Profile + `app.amqp.ssl-enabled=true` | [multi-broker-migration-guide.md](doc/guide/multi-broker-migration-guide.md) | 強制 AMQPS `5671` + SAS Key；`<topic>/Subscriptions/<sub>` + SQL Filter；內建 `$deadletterqueue` |
 | **其他標準 AMQP 1.0 Broker**<br>（ActiveMQ Classic、Solace PubSub+、Qpid Broker-J 等） | **免改程式碼可適配** | 新增 `application-<broker>.yml` | [multi-broker-migration-guide.md](doc/guide/multi-broker-migration-guide.md) | 依目標 Broker 覆寫位址語法（如 Classic 為 `queue://`、`topic://`）即可對接 |
 
@@ -28,9 +28,9 @@
 | :--- | :--- | :--- |
 | **Broker-Agnostic 通用協議** | 不綁定 RabbitMQ 專屬 API（無 `RabbitTemplate` / `RabbitAdmin`），單一程式碼可對接 RabbitMQ 4.x、ActiveMQ Artemis、Azure Service Bus | [amqp-1.0-design.md](doc/design/amqp-1.0-design.md) |
 | **AMQP 1.0 位址語意（Addressing）** | 區分點對點佇列 `/queues/<queue>` 與 Pub/Sub 交換機 `/exchanges/<exchange>/<routing-key>`，路由集中於外部組態 | [application.yml](src/main/resources/application.yml) |
-| **傳輸確認（Settlement / Disposition）** | `AmqpClient.send()` 追蹤 Broker 回覆之 `ACCEPTED`、`RELEASED`（Exchange 無訂閱者廣播容錯）、`REJECTED`（實質拒收與無效位址） | [AmqpMessageProducer.java](src/main/java/com/example/amqp/infrastructure/messaging/producer/AmqpMessageProducer.java) |
+| **傳輸確認（Settlement / Disposition）** | 發送端 `AmqpClient.send()` 追蹤 `ACCEPTED` / `RELEASED`（Exchange 無訂閱者廣播容錯） / `REJECTED`；消費端關閉 `auto-accept` 並於重試攔截器明確回覆 `ACCEPT` / `REJECT` | [AmqpMessageProducer.java](src/main/java/com/example/amqp/infrastructure/messaging/producer/AmqpMessageProducer.java)｜[AmqpResilienceConfiguration.java](src/main/java/com/example/amqp/config/config/AmqpResilienceConfiguration.java) |
 | **訊息優先級（Header Priority `0–9`）** | 透過 AMQP 1.0 標準 `priority` 標頭，於轉帳 SAGA 中將失敗／補償事件提升至 `9`，並解析 RabbitMQ 4.x 與 Link Credit 交互行為 | [amqp-priority.md](doc/knowledge/amqp-priority.md) |
-| **重試、原生 DLQ 與斷線重連** | 方案 A 應用層指數退避重試（永久性錯誤 0 重試直入原生 DLX/DLQ）、`initial-credits` 流控與 ProtonJ2 自動重連 | [amqp-retry-dlq-reconnect-design.md](doc/design/amqp-retry-dlq-reconnect-design.md) |
+| **重試、原生 DLQ 與斷線重連** | 方案 A 應用層指數退避重試（永久性錯誤 0 重試直入原生 DLX/DLQ）、容器 `ErrorHandler` 保活、ProtonJ2 自動重連與 `POST /api/dlq-tests` 一鍵實測 | [amqp-retry-dlq-reconnect-design.md](doc/design/amqp-retry-dlq-reconnect-design.md)｜[DlqTestController.java](src/main/java/com/example/amqp/presentation/controller/DlqTestController.java) |
 | **Application Properties 標頭路由** | 使用 `x-event-name`、`x-correlation-id`、`x-saga-id`、`x-target-id` 追蹤與分派事件，零污染領域模型 | [AmqpMessageHeaders.java](src/main/java/com/example/amqp/infrastructure/messaging/contract/constant/AmqpMessageHeaders.java) |
 | **交易一致性與非同步事件稽核** | `AFTER_COMMIT` 防回滾幽靈事件，並透過單執行緒 FIFO 執行緒池 + `@Async` AOP 非同步寫入 `event_logs` 保序解耦 | [async-event-log-recording-design.md](doc/design/async-event-log-recording-design.md) |
 | **分散式消費端冪等性** | 結合 `@Version` 樂觀鎖、領域冪等檢查與重試收斂，對照說明 DB 唯一約束 vs. 分散式鎖選型 | [distributed-consumer-idempotency.md](doc/architecture/distributed-consumer-idempotency.md) |
@@ -41,8 +41,8 @@
 
 1. **掌握模組選型與 AMQP 1.0 基礎**：閱讀 [amqp-1.0-design.md](doc/design/amqp-1.0-design.md) 與 [amqp-priority.md](doc/knowledge/amqp-priority.md)。
 2. **理解雙軌事件與入站／出站設計**：閱讀 [event-architecture-design.md](doc/design/event-architecture-design.md)、[eda-publish-consume-guide.md](doc/guide/eda-publish-consume-guide.md) 與 [amqp-orchestration-vs-choreography.md](doc/architecture/amqp-orchestration-vs-choreography.md)。
-3. **透過轉帳 SAGA 範例實測**：依 [rabbitmq-saga-topology-setup.md](doc/testing/rabbitmq-saga-topology-setup.md) 建置 RabbitMQ 4.x 拓撲，再依序跑通三份轉帳 SAGA 劇本（正向、凍結補償退款、餘額不足）。
-4. **進階韌性與分散式保障**：實測 [test-04-retry-dlq-reconnect.md](doc/testing/test-04-retry-dlq-reconnect.md)（Retry / DLQ / Reconnect），並延伸研讀 [distributed-consumer-idempotency.md](doc/architecture/distributed-consumer-idempotency.md) 與 [amqp-1.0-plan-b-design.md](doc/design/amqp-1.0-plan-b-design.md)。
+3. **透過轉帳 SAGA 範例實測**：依 [rabbitmq-saga-topology-setup.md](doc/testing/rabbitmq-saga-topology-setup.md)（RabbitMQ 4.x）或 [artemis-saga-topology-setup.md](doc/testing/artemis-saga-topology-setup.md)（ActiveMQ Artemis）準備拓撲，再依序跑通三份轉帳 SAGA 劇本（正向、凍結補償退款、餘額不足）。
+4. **進階韌性與分散式保障**：透過 `POST /api/dlq-tests` 實測 [test-04-retry-dlq-reconnect.md](doc/testing/test-04-retry-dlq-reconnect.md)（0 重試進 DLQ、退避重試耗盡進 DLQ、ProtonJ2 重連），並延伸研讀 [distributed-consumer-idempotency.md](doc/architecture/distributed-consumer-idempotency.md) 與 [amqp-1.0-plan-b-design.md](doc/design/amqp-1.0-plan-b-design.md)。
 
 ---
 
@@ -76,11 +76,11 @@
 ### 4. 轉帳 SAGA 流程拆解與端到端測試劇本（Flows & Testing）
 | 測試 / 流程情境 | 流程設計文件 | 實測劇本（含 Request / Response / 事件時間軸） |
 | :--- | :--- | :--- |
-| **拓撲準備與總覽** | [saga-flows/README.md](doc/design/saga-flows/README.md) | [rabbitmq-saga-topology-setup.md](doc/testing/rabbitmq-saga-topology-setup.md)（Docker 手動建置指令與驗證） |
+| **拓撲準備與總覽** | [saga-flows/README.md](doc/design/saga-flows/README.md) | [rabbitmq-saga-topology-setup.md](doc/testing/rabbitmq-saga-topology-setup.md)（RabbitMQ 4.x）｜[artemis-saga-topology-setup.md](doc/testing/artemis-saga-topology-setup.md)（ActiveMQ Artemis） |
 | **情境 01：正向轉帳成功** | [01-transfer-happy-path.md](doc/design/saga-flows/01-transfer-happy-path.md) | [test-01-transfer-happy-path.md](doc/testing/test-01-transfer-happy-path.md)（5 筆事件，Priority 全 `4`） |
 | **情境 02：帳戶凍結補償退款** | [02-transfer-compensation-refund.md](doc/design/saga-flows/02-transfer-compensation-refund.md) | [test-02-transfer-compensation-refund.md](doc/testing/test-02-transfer-compensation-refund.md)（7 筆事件，補償 Priority `9`） |
 | **情境 03：餘額不足快速失敗** | [03-transfer-insufficient-balance.md](doc/design/saga-flows/03-transfer-insufficient-balance.md) | [test-03-transfer-insufficient-balance.md](doc/testing/test-03-transfer-insufficient-balance.md)（3 筆事件，免補償） |
-| **情境 04：重試、原生 DLQ 與斷線重連** | [amqp-retry-dlq-reconnect-design.md](doc/design/amqp-retry-dlq-reconnect-design.md) | [test-04-retry-dlq-reconnect.md](doc/testing/test-04-retry-dlq-reconnect.md)（0 重試直入 DLQ、退避重試、ProtonJ2 重連） |
+| **情境 04：重試、原生 DLQ 與斷線重連** | [amqp-retry-dlq-reconnect-design.md](doc/design/amqp-retry-dlq-reconnect-design.md) | [test-04-retry-dlq-reconnect.md](doc/testing/test-04-retry-dlq-reconnect.md)（`POST /api/dlq-tests` 一鍵實測 0 重試／退避重試進 DLQ、ProtonJ2 重連） |
 
 ---
 
@@ -112,28 +112,30 @@
 
 ### 2. 啟動本機 RabbitMQ 4.x（原生 AMQP 1.0）
 
-- **方式 A（預設，自動載入完整 SAGA 與原生 DLX/DLQ 拓撲）**：
+- **方式 1（純淨空白啟動，自行練習透過 `rabbitmqadmin` 手動建立 Exchange / Queue / Binding）**：
   ```powershell
   docker compose -f docker-compose/rabbitmq/docker-compose.yml up -d
   ```
-- **方式 B（空白拓撲，自行練習透過 `rabbitmqadmin` 建立 Exchange / Queue / Binding）**：
+- **方式 2（疊加覆寫檔，自動載入完整 SAGA 與原生 DLX/DLQ 拓撲）**：
   ```powershell
-  $env:RABBITMQ_DEFINITIONS_FILE="./definitions.minimal.json"
-  docker compose -f docker-compose/rabbitmq/docker-compose.yml up -d
+  docker compose -f docker-compose/rabbitmq/docker-compose.yml -f docker-compose/rabbitmq/docker-compose.saga.yml up -d
   ```
   手動建置指令與驗證步驟請見 [doc/testing/rabbitmq-saga-topology-setup.md](doc/testing/rabbitmq-saga-topology-setup.md)。
 
 ### 3. 啟動應用程式與互動介面
 
 ```powershell
+# 搭配 RabbitMQ 4.x
+$env:AMQP_BROKER="rabbitmq"
 .\mvnw.cmd spring-boot:run
 ```
 
 | 介面 | 位址 | 備註 |
 | :--- | :--- | :--- |
-| **Swagger UI（OpenAPI 3）** | `http://localhost:8080/swagger-ui.html` | 體驗轉帳 SAGA 範例 API（`/api/accounts`、`/api/transfers`、`/api/event-logs`） |
+| **Swagger UI（OpenAPI 3）** | `http://localhost:8080/swagger-ui.html` | 體驗轉帳 SAGA 與 DLQ 測試 API（`/api/accounts`、`/api/transfers`、`/api/event-logs`、`/api/dlq-tests`） |
 | **H2 Console** | `http://localhost:8080/h2-console` | JDBC URL：`jdbc:h2:mem:testdb`｜User：`sa`｜密碼留空 |
-| **RabbitMQ Management UI** | `http://localhost:15672` | 帳密：`guest` / `guest`（可於 Connections 分頁確認協定為 `AMQP 1.0`） |
+| **RabbitMQ Management UI** | `http://localhost:15672` | 帳密：`guest` / `guest`（Connections 確認 `AMQP 1.0`；DLQ 位於 `*.dlq`） |
+| **ActiveMQ Artemis Console** | `http://localhost:8161/console` | 帳密：`artemis` / `artemis`（切換 `artemis` Profile 時檢視 Filter 與系統 `DLQ`） |
 
 ### 4. 切換其他 AMQP 1.0 Broker（內建 `rabbitmq` / `artemis` 雙 Profile）
 
@@ -141,7 +143,10 @@
 
 ```powershell
 # 1. 啟動本機 Apache ActiveMQ Artemis（若 RabbitMQ 正在佔用 5672 請先停止）
+#    - 純淨空白啟動（手動建置拓撲）：
 docker compose -f docker-compose/artemis/docker-compose.yml up -d
+#    - 一鍵帶入完整 SAGA 拓撲（疊加覆寫檔）：
+# docker compose -f docker-compose/artemis/docker-compose.yml -f docker-compose/artemis/docker-compose.saga.yml up -d
 
 # 2. 切換至 artemis Profile（載入 application-artemis.yml）
 $env:AMQP_BROKER="artemis"
@@ -163,14 +168,14 @@ amqp-module/
 ├── docker-compose/
 │   ├── rabbitmq/
 │   │   ├── README.md                        # RabbitMQ 4.x 建置與操作指南
-│   │   ├── docker-compose.yml               # RabbitMQ 4.x（Container: amqp-rabbitmq4.x）
-│   │   ├── definitions.json                 # 預設完整 SAGA 與原生 DLX/DLQ 拓撲（4 Exchanges / 6 Queues / 11 Bindings）
-│   │   └── definitions.minimal.json         # 空白帳號拓撲（手動練習用）
+│   │   ├── docker-compose.yml               # 純淨空白 RabbitMQ 4.x（Container: amqp-rabbitmq4.x，手動建置用）
+│   │   ├── docker-compose.saga.yml          # SAGA 拓撲覆寫檔（搭配 -f 自動匯入 definitions.json）
+│   │   └── definitions.json                 # 完整 SAGA 與原生 DLX/DLQ 拓撲（4 Exchanges / 6 Queues / 11 Bindings）
 │   └── artemis/
 │       ├── README.md                        # Apache ActiveMQ Artemis 建置與操作指南
-│       ├── docker-compose.yml               # Apache ActiveMQ Artemis（Container: amqp-artemis）
-│       ├── broker.properties                # 預設完整 SAGA、x-event-name Filter 與 DLQ 定義
-│       └── broker.minimal.properties        # 空白拓撲定義（手動練習用）
+│       ├── docker-compose.yml               # 純淨空白 Apache ActiveMQ Artemis（Container: amqp-artemis，手動建置用）
+│       ├── docker-compose.saga.yml          # SAGA 拓撲覆寫檔（搭配 -f 自動掛載 broker.properties）
+│       └── broker.properties                # 完整 SAGA、"x-event-name" Filter 與 DLQ 定義
 ├── doc/                                     # 完整協議知識、架構決策、設計文件與測試劇本（見上方索引）
 └── src/
     ├── main/java/com/example/amqp/
@@ -178,12 +183,12 @@ amqp-module/
     │   ├── domain/                          # 純 Java 領域層（shared/DomainEvent + 轉帳 SAGA 範例 account/、transfer/）
     │   ├── application/                     # 應用層（contract/、port/{in,out}/、service/、assembler/、exception/）
     │   ├── infrastructure/                  # 基礎設施層（messaging/{assembler,contract,producer,publisher,recorder}、persistence/、adapter/）
-    │   └── presentation/                    # 表現層（controller/、advice/、listener/{shared,account,transfer}/、resource/、assembler/）
+    │   └── presentation/                    # 表現層（controller/、advice/、listener/{shared,account,transfer,demo}/、resource/、assembler/）
     ├── main/resources/
     │   ├── application.yml                  # 共通設定與 Broker 切換開關（spring.profiles.active: rabbitmq / artemis）
     │   ├── application-rabbitmq.yml         # RabbitMQ 4.x 位址與 Topic Exchange 路由表
     │   └── application-artemis.yml          # Apache ActiveMQ Artemis 位址、FQQN 與 Multicast 路由表
-    └── test/java/com/example/amqp/          # 7 支測試類別（共 27 個離線測試案例）
+    └── test/java/com/example/amqp/          # 8 支測試類別（共 32 個離線測試案例）
 ```
 
 > **IDE 匯入提醒**：IntelliJ IDEA 開啟 `pom.xml`（Open as Project）並使用 JDK 17+；VS Code 安裝 *Extension Pack for Java* 開啟目錄即可自動載入。

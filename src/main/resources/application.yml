@@ -52,6 +52,8 @@ spring:
       initial-credits: 50
       # 單次接收輪詢等待逾時
       receive-timeout: 1s
+      # 關閉 ProtonJ2 預先自動簽收，改由消費端重試攔截器在業務成功後明確 ACCEPT、失敗時明確 REJECT（確保原生 DLQ 生效）
+      auto-accept: false
       # 消費失敗被拒絕時不重回原佇列，防止毒藥訊息無限重投（搭配 Broker 原生 DLX 轉入 DLQ）
       default-requeue-rejected: false
       # 優雅停機時等待處理中（In-Flight）訊息完成的最長時間

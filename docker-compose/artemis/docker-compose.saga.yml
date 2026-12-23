@@ -1,0 +1,12 @@
+# Compose 覆寫檔：啟動時自動掛載 ./broker.properties（預建完整 SAGA 拓撲、"x-event-name" Filter 與 DLQ 上限 5）
+# 用法：docker compose -f docker-compose/artemis/docker-compose.yml -f docker-compose/artemis/docker-compose.saga.yml up -d
+services:
+  artemis:
+    command: ["run", "--properties", "/var/lib/artemis-instance/etc/broker.properties"]
+    configs:
+      - source: artemis_broker_properties
+        target: /var/lib/artemis-instance/etc-override/broker.properties
+
+configs:
+  artemis_broker_properties:
+    file: ./broker.properties

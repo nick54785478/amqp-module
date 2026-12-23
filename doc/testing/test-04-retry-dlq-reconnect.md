@@ -1,8 +1,8 @@
 # 測試案例 04：AMQP 1.0 重試（Retry）、原生死信佇列（DLQ）與斷線重連驗證
 
 > **對應設計文件**：[amqp-retry-dlq-reconnect-design.md](../design/amqp-retry-dlq-reconnect-design.md)  
-> **實作元件**：[AmqpResilienceConfiguration.java](../../src/main/java/com/example/amqp/config/config/AmqpResilienceConfiguration.java)、[AmqpMessageProducer.java](../../src/main/java/com/example/amqp/infrastructure/messaging/producer/AmqpMessageProducer.java)、[definitions.json](../../docker-compose/rabbitmq/definitions.json)  
-> **測試前準備**：請先依 [rabbitmq-saga-topology-setup.md](./rabbitmq-saga-topology-setup.md) 以新版含 DLX/DLQ 之拓撲重建 RabbitMQ 4.x 容器，再啟動應用程式（`.\mvnw.cmd spring-boot:run`）。
+> **實作元件**：[AmqpResilienceConfiguration.java](../../src/main/java/com/example/amqp/config/config/AmqpResilienceConfiguration.java)、[DlqTestController.java](../../src/main/java/com/example/amqp/presentation/controller/DlqTestController.java)、[DlqTestAmqpListener.java](../../src/main/java/com/example/amqp/presentation/listener/demo/DlqTestAmqpListener.java)、[AmqpMessageProducer.java](../../src/main/java/com/example/amqp/infrastructure/messaging/producer/AmqpMessageProducer.java)、[definitions.json](../../docker-compose/rabbitmq/definitions.json)、[broker.properties](../../docker-compose/artemis/broker.properties)  
+> **測試前準備**：依所選 Broker 先完成 [rabbitmq-saga-topology-setup.md](./rabbitmq-saga-topology-setup.md)（RabbitMQ 4.x）或 [artemis-saga-topology-setup.md](./artemis-saga-topology-setup.md)（ActiveMQ Artemis）拓撲準備，再啟動應用程式（`.\mvnw.cmd spring-boot:run`）。
 
 ---
 
@@ -10,9 +10,10 @@
 
 | 測試場景 | 驗證機制 | 預期 AMQP 1.0 / 應用行為 |
 | :--- | :--- | :--- |
+| **場景 0（推薦最快實測）** | 呼叫 `POST /api/dlq-tests` 一鍵觸發消費端例外（支援 RabbitMQ 與 Artemis） | `NON_RETRYABLE` **0 次重試**立即 `REJECTED` 進 `demo.message.dlq` / `DLQ`；`RETRYABLE` 走滿 `500ms → 1s → 2s` 重試 3 次耗盡後 `REJECTED` 進 DLQ |
 | **場景 1** | 未知事件進 `account.saga.queue` | 永久性錯誤 → **0 次重試**立即 `REJECTED` → 自動落入 `account.saga.dlq` |
 | **場景 2** | 查無資源（`TransferNotFoundException`）與損毀 JSON（`MessageConversionException`） | 命中 `excludes` → **0 次重試**立即 `REJECTED` → 各自落入對應 DLQ，不阻塞正常訊息 |
-| **場景 3** | 消費端暫時性故障重試（`RetryTemplate` + `adviceChain`） | 依 `500ms → 1s → 2s` 指數退避重試；恢復則 `ACCEPT`，耗盡則轉拋 `AmqpRejectAndDontRequeueException` 進 DLQ |
+| **場景 3** | 消費端暫時性故障重試（`RetryTemplate` + `adviceChain`） | 依 `500ms → 1s → 2s` 指數退避重試；恢復則 `ACCEPT`，耗盡則明確 `REJECT` 進 DLQ |
 | **場景 4** | 發送端暫時性錯誤重試（Producer Retry）vs. `REJECTED` 不重試 | 首次逾時自動重試恢復；Broker 斷線重試耗盡回傳 `503 ProblemDetail`；`REJECTED` 0 重試立即失敗 |
 | **場景 5** | ProtonJ2 斷線重連與監聽容器復原 | `docker restart amqp-rabbitmq4.x` 後免重啟 Spring Boot，自動重連並可繼續跑通正向轉帳 |
 
@@ -23,10 +24,9 @@
 啟動 Spring Boot 前，確認主佇列皆已掛載 `x-dead-letter-exchange` 與 `x-delivery-limit: 5`：
 
 ```powershell
-# 若先前已存在無 DLX 的舊佇列，請先清除重建
-Remove-Item Env:RABBITMQ_DEFINITIONS_FILE -ErrorAction SilentlyContinue
-docker compose -f docker-compose/rabbitmq/docker-compose.yml down -v
-docker compose -f docker-compose/rabbitmq/docker-compose.yml up -d
+# 若先前已存在無 DLX 的舊佇列，請先清除並以 SAGA 覆寫檔重建完整拓撲
+docker compose -f docker-compose/rabbitmq/docker-compose.yml -f docker-compose/rabbitmq/docker-compose.saga.yml down -v
+docker compose -f docker-compose/rabbitmq/docker-compose.yml -f docker-compose/rabbitmq/docker-compose.saga.yml up -d
 
 # 確認 6 條 Quorum Queues 與 DLX 參數皆已生效
 docker exec amqp-rabbitmq4.x rabbitmqctl list_queues name type messages consumers arguments
@@ -36,7 +36,87 @@ docker exec amqp-rabbitmq4.x rabbitmqctl list_queues name type messages consumer
 - `account.saga.queue` 含 `x-dead-letter-exchange=saga.dlx`、`x-dead-letter-routing-key=account.saga.dlq`、`x-delivery-limit=5`
 - `transfer.saga.reply.queue` 含 `x-dead-letter-exchange=saga.dlx`、`x-dead-letter-routing-key=transfer.saga.reply.dlq`、`x-delivery-limit=5`
 - `demo.message.queue` 含 `x-dead-letter-exchange=demo.dlx`、`x-dead-letter-routing-key=demo.message.dlq`、`x-delivery-limit=5`
-- 啟動 `.\mvnw.cmd spring-boot:run` 後，`account.saga.queue` 與 `transfer.saga.reply.queue` 的 `consumers` 均為 `1`。
+- 啟動 `.\mvnw.cmd spring-boot:run` 後，`demo.message.queue`、`account.saga.queue` 與 `transfer.saga.reply.queue` 的 `consumers` 均為 `1`。
+
+> 若使用 **Apache ActiveMQ Artemis**（`AMQP_BROKER=artemis`），請確認 `demo.message.queue` 已建立且系統 `DLQ` 存在，啟動後 `demo.message.queue` 亦顯示 `CONSUMER_COUNT = 1`。
+
+---
+
+## 場景 0：透過 REST API（`POST /api/dlq-tests`）一鍵觸發消費端例外進 DLQ（RabbitMQ / Artemis 皆適用）
+
+本專案內建 [DlqTestController](../../src/main/java/com/example/amqp/presentation/controller/DlqTestController.java) 與 [DlqTestAmqpListener](../../src/main/java/com/example/amqp/presentation/listener/demo/DlqTestAmqpListener.java)（訂閱 `demo.message.queue`），無需手動到 Broker 介面拼湊 JSON，直接透過 Swagger UI（`http://localhost:8080/swagger-ui.html` → **DLQ & Retry Test**）或 `curl` 即可驗證兩種失敗模式。
+
+### 0-A：不可重試例外（`NON_RETRYABLE`）→ 0 次重試立即 `REJECTED` 進 DLQ
+
+- **Request**（`POST http://localhost:8080/api/dlq-tests`）：
+  ```json
+  {
+    "failureMode": "NON_RETRYABLE",
+    "reason": "Simulated poison message for DLQ verification",
+    "correlationId": "dlq-api-non-retry-001"
+  }
+  ```
+- **Expected Response**（HTTP `202 Accepted`）：
+  ```json
+  {
+    "messageId": "<uuid>",
+    "correlationId": "dlq-api-non-retry-001",
+    "destination": "/queues/demo.message.queue",
+    "failureMode": "NON_RETRYABLE",
+    "reason": "Simulated poison message for DLQ verification",
+    "publishedAt": "2026-12-24T00:00:00Z"
+  }
+  ```
+  > （切換為 `artemis` Profile 時，`destination` 會顯示為 `"demo.message.queue"`。）
+- **預期日誌與 DLQ 結果**：
+  1. Spring Boot Console **立即**印出 `Simulating NON_RETRYABLE consumer failure`（拋出 `IllegalArgumentException`）→ 命中 `excludes` → **0 次重試**印出 `failed after 0 retry attempt(s); rejecting message without requeue` → 送出 AMQP 1.0 **`REJECTED`**，且 `dlqTestListener-1` 維持存活（`consumer stays active`）。
+  2. **RabbitMQ 4.x**：`demo.message.queue` 維持 `0`，**`demo.message.dlq` 數量 `+1`**（於 `http://localhost:15672` → `demo.message.dlq` → Get messages 可見相同 `messageId`、`reason` 與 `x-death: rejected`）。
+  3. **ActiveMQ Artemis**：`demo.message.queue` 維持 `0`，**系統 `DLQ` 數量 `+1`**（於 `http://localhost:8161/console` → `DLQ` → Browse Queue 可見相同 `messageId` 與 `reason`）。
+
+### 0-B：可重試例外（`RETRYABLE`）→ 走滿 3 次指數退避重試後 `REJECTED` 進 DLQ
+
+- **Request**（`POST http://localhost:8080/api/dlq-tests`）：
+  ```json
+  {
+    "failureMode": "RETRYABLE",
+    "reason": "Simulated transient outage for retry and DLQ verification",
+    "correlationId": "dlq-api-retry-001"
+  }
+  ```
+- **Expected Response**（HTTP `202 Accepted`）：
+  ```json
+  {
+    "messageId": "<uuid>",
+    "correlationId": "dlq-api-retry-001",
+    "destination": "/queues/demo.message.queue",
+    "failureMode": "RETRYABLE",
+    "reason": "Simulated transient outage for retry and DLQ verification",
+    "publishedAt": "2026-12-24T00:00:10Z"
+  }
+  ```
+- **預期日誌與 DLQ 結果**：
+  1. Spring Boot Console 依序間隔約 `500ms` → `1s` → `2s` 連續執行 **4 次**（1 次首次 + 3 次重試，每次拋出 `IllegalStateException`）：
+     - 3 筆 `WARN  ... AMQP consumer attempt failed (will retry if permitted by policy)`
+     - 1 筆 `ERROR ... AMQP consumer retry policy exhausted after 3 retry attempt(s)`
+     - 1 筆 `ERROR ... AMQP 1.0 consumer failed after 3 retry attempt(s); rejecting message without requeue`
+  2. 重試耗盡後送出 AMQP 1.0 **`REJECTED`**，訊息自動落入 **`demo.message.dlq`**（RabbitMQ）或 **`DLQ`**（Artemis），且 `dlqTestListener-1` 保持存活可繼續測試。
+
+### 0-C：無效 `failureMode` 參數驗證（邊界測試）
+
+- **Request**（`POST http://localhost:8080/api/dlq-tests`）：
+  ```json
+  {
+    "failureMode": "UNKNOWN_MODE"
+  }
+  ```
+- **Expected Response**（HTTP `400 Bad Request`，RFC 9457 `ProblemDetail`）：
+  ```json
+  {
+    "title": "Bad Request",
+    "status": 400,
+    "detail": "Unsupported failureMode 'UNKNOWN_MODE'; supported values: NON_RETRYABLE, RETRYABLE"
+  }
+  ```
 
 ---
 
@@ -224,6 +304,7 @@ foreach ($q in @("demo.message.dlq", "account.saga.dlq", "transfer.saga.reply.dl
 
 ## 通過準則檢核表
 
+- [ ] **場景 0**：呼叫 `POST /api/dlq-tests` 驗證 `NON_RETRYABLE`（0 次重試）與 `RETRYABLE`（3 次退避重試後）皆能透過 AMQP 1.0 `REJECTED` 落入 `demo.message.dlq`（RabbitMQ）或系統 `DLQ`（Artemis），且 `dlqTestListener` 保持存活；無效模式回傳 `400`。
 - [ ] **場景 1**：未知事件 `UnknownEvent` 0 次重試直接落入 `account.saga.dlq`，且含 `x-death`（`reason: rejected`）。
 - [ ] **場景 2**：`TransferNotFoundException` 0 次重試落入 `transfer.saga.reply.dlq`；損毀 JSON 0 次重試落入 `account.saga.dlq` 且不阻塞後續正常訊息。
 - [ ] **場景 3**：`AmqpResilienceConfigurationTest` 全部通過，確認暫時性錯誤可重試恢復、耗盡轉拋 `AmqpRejectAndDontRequeueException`、永久性錯誤 0 次重試。

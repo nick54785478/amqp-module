@@ -8,9 +8,9 @@
 
 | 檔案 | 用途說明 |
 | :--- | :--- |
-| [docker-compose.yml](./docker-compose.yml) | RabbitMQ 4.x 服務定義（Container 名稱 `amqp-rabbitmq4.x`），透過 `configs` 載入外部定義檔 |
-| [definitions.json](./definitions.json) | **預設完整拓撲**：含 `guest`/`guest` 帳號、4 個 Exchanges（2 Topic + 2 Direct DLX）、6 個 Quorum Queues（3 主佇列 + 3 DLQ，含 `x-delivery-limit: 5`）與 11 條 Bindings |
-| [definitions.minimal.json](./definitions.minimal.json) | **純淨空白定義**：僅初始化 `guest`/`guest` 帳號與 `/` 權限，不預建任何業務 Exchange / Queue / Binding，供手動練習建置 |
+| [docker-compose.yml](./docker-compose.yml) | **純淨空白 RabbitMQ 4.x 服務定義**（Container 名稱 `amqp-rabbitmq4.x`），僅啟用 `loopback_users.guest = false`，不預建任何業務 Exchange / Queue |
+| [docker-compose.saga.yml](./docker-compose.saga.yml) | **SAGA 拓撲覆寫檔**：搭配 `docker-compose.yml` 使用，啟動時自動載入 `definitions.json` |
+| [definitions.json](./definitions.json) | **完整 SAGA 拓撲定義**：含 `guest`/`guest` 帳號、4 個 Exchanges（2 Topic + 2 Direct DLX）、6 個 Quorum Queues（3 主佇列 + 3 DLQ，含 `x-delivery-limit: 5`）與 11 條 Bindings |
 
 ---
 
@@ -21,7 +21,6 @@
 | **AMQP 1.0 埠** | `5672` | `RABBITMQ_AMQP_PORT` | 應用程式 AMQP 1.0 連線埠 |
 | **Management UI** | `15672` | `RABBITMQ_MGMT_PORT` | 瀏覽器管理介面：`http://localhost:15672` |
 | **管理員帳密** | `guest` / `guest` | — | 已於 `rabbitmq.conf` 設定 `loopback_users.guest = false` 允許本機登入 |
-| **拓撲定義檔** | `./definitions.json` | `RABBITMQ_DEFINITIONS_FILE` | 可切換為 `./definitions.minimal.json` |
 
 ---
 
@@ -29,20 +28,12 @@
 
 > **注意**：RabbitMQ 不允許直接修改已存在佇列的 DLX 或 `x-delivery-limit` 參數。若需切換定義檔或重新套用最新拓撲，請先執行 `down -v` 清除舊狀態。
 
-### 方式 A：一鍵自動載入完整 SAGA + DLQ 拓撲（推薦快速體驗）
+### 方式 1：純淨空白啟動，再透過手動指令新增拓撲
+
+直接執行 [docker-compose.yml](./docker-compose.yml) 即可啟動完全空白的 RabbitMQ 4.x（**不載入 `definitions.json`，無環境變數殘留風險**，僅保留預設 `guest`/`guest` 帳號與 `/` vhost），再自行透過 `rabbitmqadmin` v2 手動建立拓撲：
 
 ```powershell
-# 清除先前可能設過的覆寫環境變數，使用預設 ./definitions.json
-Remove-Item Env:RABBITMQ_DEFINITIONS_FILE -ErrorAction SilentlyContinue
-docker compose -f docker-compose/rabbitmq/docker-compose.yml down -v
-docker compose -f docker-compose/rabbitmq/docker-compose.yml up -d
-```
-
-### 方式 B：純淨空白啟動 + 手動建立拓撲（適合練習 `rabbitmqadmin` v2）
-
-```powershell
-# 1. 以空白定義檔啟動容器
-$env:RABBITMQ_DEFINITIONS_FILE = "./definitions.minimal.json"
+# 1. 啟動純淨空白容器（PowerShell / CMD / bash 通用）
 docker compose -f docker-compose/rabbitmq/docker-compose.yml down -v
 docker compose -f docker-compose/rabbitmq/docker-compose.yml up -d
 
@@ -75,6 +66,15 @@ docker exec amqp-rabbitmq4.x rabbitmqadmin --username "guest" --password "guest"
 docker exec amqp-rabbitmq4.x rabbitmqadmin --username "guest" --password "guest" --vhost "/" bindings declare --source "demo.dlx" --destination-type "queue" --destination "demo.message.dlq" --routing-key "demo.message.dlq"
 docker exec amqp-rabbitmq4.x rabbitmqadmin --username "guest" --password "guest" --vhost "/" bindings declare --source "saga.dlx" --destination-type "queue" --destination "account.saga.dlq" --routing-key "account.saga.dlq"
 docker exec amqp-rabbitmq4.x rabbitmqadmin --username "guest" --password "guest" --vhost "/" bindings declare --source "saga.dlx" --destination-type "queue" --destination "transfer.saga.reply.dlq" --routing-key "transfer.saga.reply.dlq"
+```
+
+### 方式 2：執行 `docker compose up -d` 時自動帶入完整拓撲配置
+
+加上覆寫檔 [docker-compose.saga.yml](./docker-compose.saga.yml)，啟動時會自動匯入 [definitions.json](./definitions.json) 並一次建好全部 4 Exchanges / 6 Quorum Queues / 11 Bindings 與 DLX/DLQ（PowerShell / CMD / bash 通用）：
+
+```powershell
+docker compose -f docker-compose/rabbitmq/docker-compose.yml -f docker-compose/rabbitmq/docker-compose.saga.yml down -v
+docker compose -f docker-compose/rabbitmq/docker-compose.yml -f docker-compose/rabbitmq/docker-compose.saga.yml up -d
 ```
 
 ---

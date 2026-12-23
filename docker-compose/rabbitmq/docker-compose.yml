@@ -1,46 +1,23 @@
-# Compose 專案名稱：避免預設使用目錄名稱 "rabbitmq" 與其他專案衝突
-name: amqp-module-rabbitmq
+name: amqp-rabbitmq
 
 services:
   rabbitmq:
-    # RabbitMQ 4.x 官方映像檔（含 Management UI，核心原生支援 AMQP 1.0）
     image: rabbitmq:4-management
-    # 容器名稱，方便辨識與跨容器連線（如 amqp-rabbitmq4.x:5672）
     container_name: amqp-rabbitmq4.x
-    # 固定 Erlang 節點主機名（不可含句點），避免重建容器時節點名改變影響資料目錄
     hostname: amqp-rabbitmq
     ports:
-      # AMQP 1.0 / 0.9.1 協定埠；可透過環境變數調整，避免與其他 Broker 撞埠
-      - "${RABBITMQ_AMQP_PORT:-5672}:5672"
-      # RabbitMQ Management Web UI 埠（預設 http://localhost:15672）
-      - "${RABBITMQ_MGMT_PORT:-15672}:15672"
-    # 健康檢查：供其他服務搭配 depends_on (condition: service_healthy) 確認 Broker 已就緒
+      - "${RABBITMQ_AMQP_PORT:-5672}:5672"   # AMQP 1.0 / 0.9.1
+      - "${RABBITMQ_MGMT_PORT:-15672}:15672" # Management Web UI (http://localhost:15672)
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
-    # 掛載 RabbitMQ 主設定與外部拓撲定義檔（可透過環境變數 RABBITMQ_DEFINITIONS_FILE 切換）
     configs:
       - source: rabbitmq_conf
         target: /etc/rabbitmq/rabbitmq.conf
-      - source: rabbitmq_definitions
-        target: /etc/rabbitmq/definitions.json
 
 configs:
-  # RabbitMQ 主設定：
-  # - loopback_users.guest = false：允許從宿主機瀏覽器與本機 App 以 guest 登入
-  # - load_definitions：指示啟動時自動匯入掛載的外部定義檔
   rabbitmq_conf:
     content: |
       loopback_users.guest = false
-      load_definitions = /etc/rabbitmq/definitions.json
-
-  # 外部拓撲與帳號定義檔（預設載入 ./definitions.json）：
-  # - ./definitions.json         ：預建精簡轉帳 SAGA 與原生 DLX/DLQ 拓撲（4 Exchanges / 6 Quorum Queues / 11 Bindings）
-  # - ./definitions.minimal.json ：僅初始化 guest/guest 帳號與 "/" vhost 權限，不預建任何 Exchange/Queue（供手動建置）
-  # 切換範例（PowerShell）：
-  #   $env:RABBITMQ_DEFINITIONS_FILE = "./definitions.minimal.json"
-  #   docker compose -f docker-compose/rabbitmq/docker-compose.yml up -d
-  rabbitmq_definitions:
-    file: ${RABBITMQ_DEFINITIONS_FILE:-./definitions.json}

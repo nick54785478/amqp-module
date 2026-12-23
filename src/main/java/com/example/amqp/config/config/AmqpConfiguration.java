@@ -1,7 +1,11 @@
 package com.example.amqp.config.config;
 
+import com.example.amqp.application.assembler.DlqTestDtoAssembler;
 import com.example.amqp.application.assembler.MessageDtoAssembler;
+import com.example.amqp.application.port.in.TriggerDlqTestUseCase;
 import com.example.amqp.application.port.out.EventLogRepositoryPort;
+import com.example.amqp.application.port.out.MessagePublisherPort;
+import com.example.amqp.application.service.DlqTestCommandService;
 import com.example.amqp.application.service.EventLogQueryService;
 import com.example.amqp.config.properties.AmqpAppProperties;
 import com.example.amqp.infrastructure.messaging.assembler.DomainEventAssembler;
@@ -10,7 +14,9 @@ import com.example.amqp.infrastructure.messaging.producer.AmqpMessageProducer;
 import com.example.amqp.infrastructure.messaging.publisher.DomainEventAmqpPublisher;
 import com.example.amqp.infrastructure.messaging.recorder.EventLogRecorder;
 import com.example.amqp.infrastructure.persistence.eventlog.repository.EventLogJpaRepository;
+import com.example.amqp.presentation.assembler.DlqTestResourceAssembler;
 import com.example.amqp.presentation.assembler.EventLogResourceAssembler;
+import com.example.amqp.presentation.listener.demo.DlqTestAmqpListener;
 import org.springframework.amqp.client.AmqpClient;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.amqp.autoconfigure.AmqpClientCustomizer;
@@ -136,5 +142,41 @@ public class AmqpConfiguration {
     @Bean
     public EventLogResourceAssembler eventLogResourceAssembler() {
         return new EventLogResourceAssembler();
+    }
+
+    /**
+     * 註冊 DLQ 測試應用層 DTO 組裝器。
+     */
+    @Bean
+    public DlqTestDtoAssembler dlqTestDtoAssembler() {
+        return new DlqTestDtoAssembler();
+    }
+
+    /**
+     * 註冊 DLQ 測試命令服務（實作 {@link TriggerDlqTestUseCase}）。
+     */
+    @Bean
+    public DlqTestCommandService dlqTestCommandService(
+            MessagePublisherPort messagePublisherPort,
+            DlqTestDtoAssembler dlqTestDtoAssembler) {
+        return new DlqTestCommandService(messagePublisherPort, dlqTestDtoAssembler);
+    }
+
+    /**
+     * 註冊 DLQ 測試表現層組裝器。
+     */
+    @Bean
+    public DlqTestResourceAssembler dlqTestResourceAssembler() {
+        return new DlqTestResourceAssembler();
+    }
+
+    /**
+     * 註冊 DLQ 測試專用 AMQP 1.0 入站監聽器（訂閱 {@code app.amqp.destination} 驗證原生 DLQ 路由）。
+     */
+    @Bean
+    public DlqTestAmqpListener dlqTestAmqpListener(
+            TriggerDlqTestUseCase triggerDlqTestUseCase,
+            DlqTestResourceAssembler dlqTestResourceAssembler) {
+        return new DlqTestAmqpListener(triggerDlqTestUseCase, dlqTestResourceAssembler);
     }
 }

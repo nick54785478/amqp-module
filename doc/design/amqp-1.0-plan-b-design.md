@@ -29,7 +29,7 @@
 | **入站消費端** | `presentation/listener/{shared,account,transfer}/` 採 Scoped `InboundEventDispatcher` 策略工廠模式，已設定 `default-requeue-rejected: false` 防止毒藥訊息無限重投 | 補齊 `MessageDeduplicator`（冪等去重）、受控重試 `adviceChain`、自訂 `AmqpConsumerErrorHandler`、必要佇列切換手動 `AmqpAcknowledgment` |
 | **錯誤處理與 DLQ** | 已停用預設無限重投（`default-requeue-rejected: false`），異常會觸發 AMQP Reject | 建立暫時性/永久性錯誤分類、Broker 原生 DLQ（如 RabbitMQ Quorum Queue + `x-dead-letter-exchange` + `x-delivery-limit`）與應用層 Fallback DLQ（`DlqMessagePublisher`）雙層防護 |
 | **連線韌性與安全** | 明文 TCP `5672` + 帳密環境變數注入（`AMQP_HOST`、`AMQP_PORT`、`AMQP_USERNAME`、`AMQP_PASSWORD`） | 透過 `ConnectionOptionsCustomizer` 配置 ProtonJ2 Reconnect、Idle Timeout 與 Spring Boot SSL Bundles（AMQPS `5671`） |
-| **多 Broker 適配** | 提供 `docker-compose/rabbitmq/docker-compose.yml` 並將拓撲外部化為 `definitions.json` / `definitions.minimal.json` | 補齊 `application-rabbitmq.yml`、`application-artemis.yml`、`application-servicebus.yml` 與 `docker-compose/artemis/docker-compose.yml` |
+| **多 Broker 適配** | 提供 `docker-compose/{rabbitmq,artemis}/` 雙檔模式（`docker-compose.yml` 純淨空白 + `docker-compose.saga.yml` 自動拓撲） | 補齊 `application-servicebus.yml` 與 Azure Service Bus 實機驗證 |
 | **可觀測性** | SLF4J 結構化關鍵欄位日誌 + H2 `event_logs` 領域事件軌跡表（`GET /api/event-logs`） | 整合 Actuator Health Probes、Micrometer 收發/失敗/延遲指標與 MDC 上下文自動綁定 |
 | **測試覆蓋** | 5 個測試類別、20 個離線測試全數綠燈（Context 裝配、`MessagePublisherAdapter`、`TransferSagaUseCase`、`InboundEventDispatcher`、`TransferSagaIntegrationTest`） | 補齊 `@WebMvcTest` Controller Slice 測試與 Testcontainers（RabbitMQ 4.x + Artemis）`*IT.java` 端到端容器測試 |
 
@@ -113,9 +113,9 @@ amqp-module/
 ├── pom.xml
 ├── docker-compose/
 │   ├── rabbitmq/
-│   │   ├── docker-compose.yml               # RabbitMQ 4.x（amqp-rabbitmq4.x）
-│   │   ├── definitions.json                 # 完整 SAGA 拓撲定義
-│   │   └── definitions.minimal.json         # 空白帳號定義（手動建置練習用）
+│   │   ├── docker-compose.yml               # 純淨空白 RabbitMQ 4.x（amqp-rabbitmq4.x）
+│   │   ├── docker-compose.saga.yml          # SAGA 拓撲覆寫檔（匯入 definitions.json）
+│   │   └── definitions.json                 # 完整 SAGA 與 DLX/DLQ 拓撲定義
 │   └── artemis/                             # [Roadmap] ActiveMQ Artemis Compose
 │       └── docker-compose.yml
 ├── doc/
@@ -592,9 +592,9 @@ spring:
 
 採 `docker-compose/<資源名>/docker-compose.yml` 分目錄獨立管理（不建立額外自訂網路以保持單純），各資源參數化 Host Port 以避免多資源並存時撞埠：
 
-- **RabbitMQ 4.x（已落地）**：[docker-compose/rabbitmq/docker-compose.yml](../../docker-compose/rabbitmq/docker-compose.yml)（Container 名稱 `amqp-rabbitmq4.x`），透過 `file: ${RABBITMQ_DEFINITIONS_FILE:-./definitions.json}` 外部載入拓撲定義：
-  - 預設載入 `definitions.json`：含 `transfer.topic`、`account.topic`（2 個 Topic Exchanges）、`demo.message.queue`、`account.saga.queue`、`transfer.saga.reply.queue`（3 個 Quorum Queues）與 8 條 Bindings。
-  - 切換 `definitions.minimal.json`：僅建立 `guest`/`guest` 帳號與 `/` 權限，留白供手動練習建置拓撲（詳見 [rabbitmq-saga-topology-setup.md](../testing/rabbitmq-saga-topology-setup.md)）。
+- **RabbitMQ 4.x（已落地）**：[docker-compose/rabbitmq/docker-compose.yml](../../docker-compose/rabbitmq/docker-compose.yml)（Container 名稱 `amqp-rabbitmq4.x`）採雙檔分離設計：
+  - 單獨執行 `docker-compose.yml`：純淨空白啟動（僅保留 `guest`/`guest` 帳號與 `/` 權限），供手動練習建置拓撲（詳見 [rabbitmq-saga-topology-setup.md](../testing/rabbitmq-saga-topology-setup.md)）。
+  - 疊加 [docker-compose.saga.yml](../../docker-compose/rabbitmq/docker-compose.saga.yml)：啟動時自動匯入 `definitions.json`（含 4 Exchanges、6 Quorum Queues、11 Bindings 與 DLX/DLQ）。
 - **ActiveMQ Artemis（Roadmap）**：`docker-compose/artemis/docker-compose.yml`（映像檔 `apache/activemq-artemis:latest-alpine`，透過 `-Dspring-boot.run.profiles=artemis` 驗證 Broker-Agnostic 能力）。
 
 常用執行指令：

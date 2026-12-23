@@ -9,10 +9,13 @@ import com.example.amqp.domain.transfer.exception.InvalidTransferStateException;
 import com.example.amqp.domain.transfer.exception.TransferNotFoundException;
 import lombok.extern.slf4j.Slf4j;
 import org.aopalliance.intercept.MethodInterceptor;
+import org.apache.qpid.protonj2.client.Delivery;
+import org.apache.qpid.protonj2.client.exceptions.ClientException;
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
 import org.springframework.amqp.client.AmqpClientNackReceivedException;
 import org.springframework.amqp.client.AmqpConnectionFactory;
 import org.springframework.amqp.client.config.MethodAmqpMessageListenerContainerFactory;
+import org.springframework.amqp.core.AmqpAcknowledgment;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.amqp.autoconfigure.AmqpMessageListenerContainerFactoryConfigurer;
 import org.springframework.boot.amqp.autoconfigure.ConnectionOptionsCustomizer;
@@ -192,25 +195,69 @@ public class AmqpResilienceConfiguration {
     public MethodInterceptor amqpConsumerRetryAdvice(
             @Qualifier("amqpConsumerRetryTemplate") RetryTemplate consumerRetryTemplate) {
         return invocation -> {
+            Object[] arguments = invocation.getArguments();
             try {
                 // 委派給 Spring 7 RetryTemplate 執行目標監聽器方法並按策略退避重試
-                return consumerRetryTemplate.execute(invocation::proceed);
+                Object result = consumerRetryTemplate.execute(invocation::proceed);
+                // 業務成功且 Delivery 尚未結算時，明確回覆 AMQP 1.0 ACCEPTED
+                settleIfNeeded(arguments, AmqpAcknowledgment.Status.ACCEPT);
+                return result;
             } catch (RetryException ex) {
                 // 拆解 RetryException 取得實際業務或系統根因
                 Throwable root = ex.getCause() != null ? ex.getCause() : ex;
+                // 重試耗盡或命中不可重試例外：明確回覆 AMQP 1.0 REJECTED（不重投），確保 Broker 轉入原生 DLQ
+                settleIfNeeded(arguments, AmqpAcknowledgment.Status.REJECT);
                 // 若根因本身已是 AmqpRejectAndDontRequeueException（如 InboundEventDispatcher 拒收未知事件），直接原樣重拋避免重複包裝
                 if (root instanceof AmqpRejectAndDontRequeueException rejectEx) {
                     throw rejectEx;
                 }
                 log.error("AMQP 1.0 consumer failed after {} retry attempt(s); rejecting message without requeue: {}",
                         ex.getRetryCount(), root.getMessage(), root);
-                // 轉拋 AmqpRejectAndDontRequeueException 確保容器送出 REJECTED 而不重投
+                // 轉拋 AmqpRejectAndDontRequeueException 供容器層 ErrorHandler 記錄並維持消費者存活
                 throw new AmqpRejectAndDontRequeueException(
                         "AMQP 1.0 consumer failed after " + ex.getRetryCount()
                                 + " retry attempt(s); rejecting message without requeue",
                         root);
             }
         };
+    }
+
+    /**
+     * 當監聽器關閉 {@code autoAccept} 且底層 {@link Delivery} 尚未完成結算時，明確送出 AMQP 1.0 Disposition。
+     *
+     * <p>搭配 {@code factory.setAutoAccept(false)} 使用：成功時回覆 {@code ACCEPT}，
+     * 失敗時回覆 {@code REJECT}（觸發 RabbitMQ DLX 與 Artemis {@code DLQ}），避免 ProtonJ2 預先自動簽收導致訊息無法進入死信佇列。</p>
+     *
+     * @param arguments {@code onDelivery(Delivery, AmqpAcknowledgment)} 攔截點傳入之參數陣列
+     * @param status    目標 AMQP 1.0 結算狀態（{@link AmqpAcknowledgment.Status#ACCEPT} 或 {@link AmqpAcknowledgment.Status#REJECT}）
+     */
+    private static void settleIfNeeded(Object[] arguments, AmqpAcknowledgment.Status status) {
+        if (arguments == null) {
+            return;
+        }
+        Delivery delivery = null;
+        AmqpAcknowledgment acknowledgment = null;
+        for (Object argument : arguments) {
+            if (argument instanceof Delivery candidateDelivery) {
+                delivery = candidateDelivery;
+            } else if (argument instanceof AmqpAcknowledgment candidateAck) {
+                acknowledgment = candidateAck;
+            }
+        }
+        if (acknowledgment == null) {
+            return;
+        }
+        if (delivery != null) {
+            try {
+                if (delivery.settled()) {
+                    return;
+                }
+            } catch (ClientException ex) {
+                log.debug("Unable to inspect AMQP 1.0 delivery settlement state; skipping manual settle", ex);
+                return;
+            }
+        }
+        acknowledgment.acknowledge(status);
     }
 
     /**
@@ -236,10 +283,16 @@ public class AmqpResilienceConfiguration {
                 new MethodAmqpMessageListenerContainerFactory(connectionFactory);
         // 1. 先套用 Spring Boot 預設設定器，完整保留 concurrency、initial-credits、default-requeue-rejected 與 Jackson 3 轉換器
         configurer.configure(factory);
-        // 2. 掛載消費端 In-Memory Retry AOP 攔截器
+        // 2. 強制關閉 ProtonJ2 預先自動簽收，交由 amqpConsumerRetryAdvice 於成功後明確 ACCEPT、失敗時明確 REJECT 進原生 DLQ
+        factory.setAutoAccept(false);
+        // 3. 掛載消費端 In-Memory Retry AOP 攔截器
         factory.setAdviceChain(amqpConsumerRetryAdvice);
+        // 4. 註冊容器層 ErrorHandler：避免單筆訊息拒收（AmqpRejectAndDontRequeueException）時未捕獲例外導致 AmqpConsumer 執行緒永久終止（consumerCount 歸零）
+        factory.setErrorHandler(error -> log.error(
+                "AMQP 1.0 listener container handled delivery error (consumer stays active): {}",
+                error.getMessage(), error));
 
-        // 3. 設定容器層 Receiver Link 異常中斷後的指數退避復原策略（與 ProtonJ2 Connection 層重連互補）
+        // 5. 設定容器層 Receiver Link 異常中斷後的指數退避復原策略（與 ProtonJ2 Connection 層重連互補）
         AmqpAppProperties.ReconnectProperties reconnect = properties.reconnect();
         ExponentialBackOff recoveryBackOff = new ExponentialBackOff(
                 reconnect.initialDelay().toMillis(),
