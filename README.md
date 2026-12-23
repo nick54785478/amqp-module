@@ -1,6 +1,16 @@
-# amqp-module — 基於通用 AMQP 1.0 協議的微服務基礎模組（附轉帳 SAGA 參考範例）
+# 通用 AMQP 1.0 微服務訊息模組（AMQP Module）
+
+![Java](https://img.shields.io/badge/Java-17-orange)
+![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.2.0-brightgreen)
+![Protocol](https://img.shields.io/badge/Protocol-AMQP%201.0%20%2F%20ProtonJ2-blue)
+![Brokers](https://img.shields.io/badge/Brokers-RabbitMQ%204.x%20%2F%20Artemis-red)
+![Architecture](https://img.shields.io/badge/Architecture-DDD%20%2F%20Hexagonal-purple)
+![API Docs](https://img.shields.io/badge/API%20Docs-SpringDoc%20OpenAPI%203-blue)
+![Tests](https://img.shields.io/badge/Tests-32%20%2F%2032%20Passing-brightgreen)
 
 `amqp-module` 是一個基於 **Spring Boot 4.2.0** 與 **通用 AMQP 1.0 協議（`spring-boot-starter-amqp` / `spring-amqp-client` / Apache Qpid ProtonJ2）** 建構的微服務訊息基礎模組，遵循 **DDD + Clean / Hexagonal Architecture（Ports & Adapters）**，旨在作為**研究 AMQP 1.0 協議行為**與**落地事件驅動架構（EDA）微服務**的參考基底。
+
+本模組採無廠商綁定（Broker-Agnostic）設計，**免修改 Java 程式碼即可對接所有支援標準 AMQP 1.0 協議的訊息代理（MQ）**，包含開箱即用的 **RabbitMQ 4.x** 與 **Apache ActiveMQ Artemis**，並可透過外部組態延伸適配 **Azure Service Bus**、**ActiveMQ Classic**、**Solace PubSub+**、**Apache Qpid Broker-J** 等 AMQP 1.0 Broker。
 
 為讓開發者能透過真實業務場景觀察 AMQP 1.0 的路由、優先級、確認機制、重試與死信行為，本專案內建了一組精簡且完整的 **「轉帳 SAGA 範例（`Transfer` + `Account`）」** 供參考與實測：
 
