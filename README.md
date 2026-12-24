@@ -49,7 +49,7 @@
 
 ## 建議閱讀與體驗路徑
 
-1. **掌握模組選型與 AMQP 1.0 基礎**：閱讀 [amqp-1.0-design.md](doc/design/amqp-1.0-design.md) 與 [amqp-priority.md](doc/knowledge/amqp-priority.md)。
+1. **掌握 AMQP 1.0 協議基礎與模組選型**：閱讀 [what-is-amqp-1.0.md](doc/knowledge/what-is-amqp-1.0.md)、[amqp-priority.md](doc/knowledge/amqp-priority.md) 與 [amqp-1.0-design.md](doc/design/amqp-1.0-design.md)。
 2. **理解雙軌事件與入站／出站設計**：閱讀 [event-architecture-design.md](doc/design/event-architecture-design.md)、[eda-publish-consume-guide.md](doc/guide/eda-publish-consume-guide.md) 與 [amqp-orchestration-vs-choreography.md](doc/architecture/amqp-orchestration-vs-choreography.md)。
 3. **透過轉帳 SAGA 範例實測**：依 [rabbitmq-saga-topology-setup.md](doc/testing/rabbitmq-saga-topology-setup.md)（RabbitMQ 4.x）或 [artemis-saga-topology-setup.md](doc/testing/artemis-saga-topology-setup.md)（ActiveMQ Artemis）準備拓撲，再依序跑通三份轉帳 SAGA 劇本（正向、凍結補償退款、餘額不足）。
 4. **進階韌性與分散式保障**：透過 `POST /api/dlq-tests` 實測 [test-04-retry-dlq-reconnect.md](doc/testing/test-04-retry-dlq-reconnect.md)（0 重試進 DLQ、退避重試耗盡進 DLQ、ProtonJ2 重連），並延伸研讀 [distributed-consumer-idempotency.md](doc/architecture/distributed-consumer-idempotency.md) 與 [amqp-1.0-plan-b-design.md](doc/design/amqp-1.0-plan-b-design.md)。
@@ -61,6 +61,7 @@
 ### 1. 協議知識與實戰開發指南
 | 文件 | 主題說明 |
 | :--- | :--- |
+| [doc/knowledge/what-is-amqp-1.0.md](doc/knowledge/what-is-amqp-1.0.md) | **什麼是 AMQP 1.0 協議**：OASIS 標準定位、AMQP 1.0 vs. 0-9-1、四層多工模型、訊息結構、Link Credit、Disposition 結算與本專案實作對照 |
 | [doc/knowledge/amqp-priority.md](doc/knowledge/amqp-priority.md) | **AMQP 1.0 Priority 機制深度解析**：標準 `0–9` 優先級、RabbitMQ 4.x 行為與 `initial-credits` 調校 |
 | [doc/guide/eda-publish-consume-guide.md](doc/guide/eda-publish-consume-guide.md) | **EDA 實戰操作指南**：從 Publish（`BaseEvent` / `DomainEvent`）與 Consume（Scoped Dispatcher）切入的完整開發步驟 |
 | [doc/guide/multi-broker-migration-guide.md](doc/guide/multi-broker-migration-guide.md) | **多 Broker 遷移指南**：將 RabbitMQ 4.x 替換為 ActiveMQ Artemis / Azure Service Bus 的設定、位址、TLS、Filter 與程式碼盤點 |
